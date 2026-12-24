@@ -50,7 +50,7 @@ Check it:
 rclone lsd gdrive:
 ```
 
-If it lists the folders of your Drive, you are done.
+Check the command exits successfully. With drive.file an empty listing can be normal. Use a fresh dedicated folder for push-only sync. Files outside the granted scope are invisible to conflict checks. Do not switch accounts or change scope under the same remote name for an existing destination.
 
 ## Undo
 

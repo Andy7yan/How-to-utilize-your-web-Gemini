@@ -2,7 +2,7 @@
 
 [English](github-mcp.md)
 
-Gemini 自带的 GitHub 连接器只能[手动导入](https://support.google.com/gemini/answer/16176929?hl=en)：一个对话一个仓库，导入后不再更新，也读不到提交记录和 PR。GitHub 官方的 [MCP 服务器](https://github.com/github/github-mcp-server/blob/main/docs/remote-server.md)没有这些限制，Gemini 会在对话里按需去查。
+Gemini 自带的 GitHub 连接器只能[手动导入](https://support.google.com/gemini/answer/16176929?hl=en)：一个对话一个仓库，导入后不再更新，也读不到提交记录和 PR。GitHub 官方的 [MCP 服务器](https://github.com/github/github-mcp-server/blob/main/docs/remote-server.md)没有这些限制，Gemini 会在对话里按需去查。可访问范围取决于 OAuth 授权和[组织策略](https://docs.github.com/en/organizations/managing-oauth-access-to-your-organizations-data/about-oauth-app-access-restrictions)。
 
 ## 开始之前
 
@@ -27,7 +27,7 @@ Gemini 自带的 GitHub 连接器只能[手动导入](https://support.google.com
    - Homepage URL：`https://gemini.google.com`
    - Authorization callback URL：粘贴刚才复制的地址
 5. 注册后复制 Client ID，再点 Generate a new client secret，复制 secret。它只显示一次。
-6. **Gemini**：把 Client ID 和 secret 填回去，点 Next，在弹出的 GitHub 页面授权。
+6. **Gemini**：只在自定义应用设置里填入 Client ID 和 secret，切勿发到聊天里，点 Next，在弹出的 GitHub 页面授权。
 
 菜单名称可能随版本变化。第 3 到第 6 步参考了 [Darren Lester 的教程](https://dev.to/gde/supercharging-the-gemini-app-with-custom-mcp-connectors-skills-and-live-github-access-5ccn)。
 

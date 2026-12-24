@@ -113,6 +113,13 @@ try {
     Check 'a failed upload is reported' (Throws { drive-push })
     $env:RCLONE_CONFIG_GDRIVE_REMOTE = $drive; drive-push | Out-Null
     Check 'the push after a failure still deletes what is gone' (-not (OnDrive 'README.md'))
+    $state = (Get-RepoDriveContext).Manifest
+    Set-Content "$repo/newly-ignored.tmp" 'test'
+    drive-push | Out-Null
+    Add-Content "$repo/.gitignore" '*.tmp'
+    drive-push | Out-Null
+    Check 'ignoring a present untracked file retains its remote copy' (OnDrive 'newly-ignored.tmp')
+    Check 'out-of-scope file is released' (-not ((Get-Content $state) -contains 'newly-ignored.tmp'))
     $before = Get-Content -Raw (Get-RepoDriveContext).Manifest
     Set-Content "$repo/no-upload.txt" 'temp'
     function Invoke-RcloneList { throw 'simulated interruption after preflight' }

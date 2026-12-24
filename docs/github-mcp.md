@@ -2,7 +2,7 @@
 
 [中文](github-mcp.zh-CN.md)
 
-Gemini's built-in GitHub connector can only [import a repository by hand](https://support.google.com/gemini/answer/16176929?hl=en): one repository per chat, frozen at import, without commits or pull requests. GitHub's own [MCP server](https://github.com/github/github-mcp-server/blob/main/docs/remote-server.md) has none of these limits, and Gemini queries it during the chat.
+Gemini's built-in GitHub connector can only [import a repository by hand](https://support.google.com/gemini/answer/16176929?hl=en): one repository per chat, frozen at import, without commits or pull requests. GitHub's own [MCP server](https://github.com/github/github-mcp-server/blob/main/docs/remote-server.md) has none of these limits, and Gemini queries it during the chat. Access depends on OAuth scopes and [organization policies](https://docs.github.com/en/organizations/managing-oauth-access-to-your-organizations-data/about-oauth-app-access-restrictions).
 
 ## Before you start
 
@@ -27,7 +27,7 @@ Keep two tabs open: Gemini and GitHub.
    - Homepage URL: `https://gemini.google.com`
    - Authorization callback URL: the address you copied
 5. Register it, copy the Client ID, then click Generate a new client secret and copy the secret. It is shown only once.
-6. **Gemini**: paste the Client ID and secret, click Next, and authorize on the GitHub page that opens.
+6. **Gemini**: in the custom app settings only (never in chat), paste the Client ID and secret, click Next, and authorize on the GitHub page that opens.
 
 Menu names change between versions. Steps 3 to 6 follow [Darren Lester's guide](https://dev.to/gde/supercharging-the-gemini-app-with-custom-mcp-connectors-skills-and-live-github-access-5ccn).
 

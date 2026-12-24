@@ -31,9 +31,13 @@ function Get-RepoDriveContext {
     if ($LASTEXITCODE -ne 0) { throw 'Not inside a Git project.' }
 
     # Order: -Destination, then this repository's saved setting, then RepoDrive/<owner>/<repository>.
-    if (-not $Destination) { $Destination = git -C $root config --get repo-drive.destination }
+    if (-not $Destination) {
+        $Destination = git -C $root config --get repo-drive.destination
+        if ($LASTEXITCODE -notin 0, 1) { throw 'Cannot read repo-drive.destination.' }
+    }
     if (-not $Destination) {
         $origin = git -C $root config --get remote.origin.url
+        if ($LASTEXITCODE -notin 0, 1) { throw 'Cannot read remote.origin.url.' }
         $name = Split-Path $root -Leaf
         if ($origin -match '(?:/|:)([a-zA-Z0-9_.-]+)/([a-zA-Z0-9_.-]+)/?$') {
             $name = $Matches[1] + '/' + ($Matches[2] -replace '\.git$', '')
@@ -140,13 +144,13 @@ function Send-RepoDrive {
         }
     }
     if (!$files.Count) { throw 'No files selected. Nothing changed.' }
-    $sensitive = @()
+    $sensitive = [Collections.Generic.List[string]]::new()
     $unique = [Collections.Generic.HashSet[string]]::new([StringComparer]::OrdinalIgnoreCase)
     foreach ($path in $files) {
         Assert-RepoDrivePath $repo.Root $path
         if (!$unique.Add($path)) { throw "Case collision: $path" }
         if ($path -match '(^|/)(\.env(\..*)?|\.netrc|\.npmrc|\.pypirc|rclone\.conf|id_(rsa|dsa|ecdsa|ed25519)|credentials(\..*)?|client[_-]?secret.*|service[_-]?account.*\.json|secrets?(\..*)?|.*\.(pem|key|p12|pfx|ppk))$') {
-            $sensitive += $path
+            $sensitive.Add($path)
             Write-Warning "Potential secret: $path"
         }
     }
@@ -160,14 +164,14 @@ function Send-RepoDrive {
     if ($status -notin 0, 3) { throw "Cannot read $($repo.Destination)." }
     if ($first -and $existing -and !$Force) { throw 'First push to a nonempty folder. Check the destination before using -Force.' }
     $managed = Read-PathSet $repo.Manifest
-    $removed = @()
+    $removed = [Collections.Generic.List[string]]::new()
     foreach ($path in $managed) {
         if ($files.Contains($path)) { continue }
         if ($unique.Contains($path)) { throw "Case-only rename: $path. Resolve it before syncing." }
         $local = Join-Path $repo.Root $path
         if (Test-Path -LiteralPath $local) { continue } # Out of scope: leave the remote copy and forget ownership.
         Assert-RepoDrivePath $repo.Root $path
-        $removed += $path
+        $removed.Add($path)
     }
     $newPaths = @($files | Where-Object { !$managed.Contains($_) })
     if ($existing -and $newPaths.Count) {
@@ -197,11 +201,11 @@ function Receive-RepoDrive {
     if (!(Test-Path -LiteralPath $repo.Manifest)) { throw 'Push once to this destination before pulling.' }
     $remote = Get-RepoDriveRemote $repo
     $managed = Read-PathSet $repo.Manifest
-    $new = @()
+    $new = [Collections.Generic.List[string]]::new()
     foreach ($path in $remote) {
         if ($managed.Contains($path)) { continue }
         Assert-RepoDrivePath $repo.Root $path
-        if (!(Test-Path -LiteralPath (Join-Path $repo.Root $path))) { $new += $path }
+        if (!(Test-Path -LiteralPath (Join-Path $repo.Root $path))) { $new.Add($path) }
     }
     Write-Host "$($repo.Destination) -> $($repo.Root): $($new.Count) new files"
     $new | Sort-Object | ForEach-Object { "new     $_" }
