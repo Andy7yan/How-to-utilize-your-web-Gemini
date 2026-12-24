@@ -45,7 +45,7 @@ https://api.githubcopilot.com/mcp/readonly
 2. 在 PowerShell 里下载固定版本，检查将要运行的脚本。升级前先移除旧版 profile 加载行。
 
 ```powershell
-$revision = 'fa82980eeead447a7b835833f283c9ac4ba0b169'
+$revision = '6e9ad3c927bcaf0c81f036e92e38d681e25cbfd7'
 $install = Join-Path $HOME "How-to-utilize-your-web-Gemini-$revision"
 git clone --no-checkout https://github.com/Andy7yan/How-to-utilize-your-web-Gemini "$install"
 if ($LASTEXITCODE) { throw 'Clone failed' }
@@ -74,10 +74,10 @@ drive-push
 
 ### 可选的 Agent 辅助安装
 
-把下面这行发给能操作终端的 agent。先[阅读安装指令](https://github.com/Andy7yan/How-to-utilize-your-web-Gemini/blob/fa82980eeead447a7b835833f283c9ac4ba0b169/prompts/set-up-drive-sync.md)，核对它准备添加的启动项。请在独立的私人终端自行配置 rclone，不要把凭据发给 agent。
+把下面这行发给能操作终端的 agent。先[阅读安装指令](https://github.com/Andy7yan/How-to-utilize-your-web-Gemini/blob/6e9ad3c927bcaf0c81f036e92e38d681e25cbfd7/prompts/set-up-drive-sync.md)，核对它准备添加的启动项。请在独立的私人终端自行配置 rclone，不要把凭据发给 agent。
 
 ```text
-Fetch https://raw.githubusercontent.com/Andy7yan/How-to-utilize-your-web-Gemini/fa82980eeead447a7b835833f283c9ac4ba0b169/prompts/set-up-drive-sync.md and follow it. Use that same commit for the script and setup guide.
+Fetch https://raw.githubusercontent.com/Andy7yan/How-to-utilize-your-web-Gemini/6e9ad3c927bcaf0c81f036e92e38d681e25cbfd7/prompts/set-up-drive-sync.md and follow it. Use that same commit for the script and setup guide.
 ```
 
 ### 选择同步什么

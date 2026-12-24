@@ -45,7 +45,7 @@ In a chat, type `@` and pick GitHub MCP Server. Without it, Gemini often says it
 2. In PowerShell, fetch the pinned revision and inspect the script. Remove the previous profile entry before upgrading.
 
 ```powershell
-$revision = 'fa82980eeead447a7b835833f283c9ac4ba0b169'
+$revision = '6e9ad3c927bcaf0c81f036e92e38d681e25cbfd7'
 $install = Join-Path $HOME "How-to-utilize-your-web-Gemini-$revision"
 git clone --no-checkout https://github.com/Andy7yan/How-to-utilize-your-web-Gemini "$install"
 if ($LASTEXITCODE) { throw 'Clone failed' }
@@ -74,10 +74,10 @@ Connect Google Workspace in Gemini’s Connected Apps, keep History on and selec
 
 ### Optional agent-assisted install
 
-[Review the instructions](https://github.com/Andy7yan/How-to-utilize-your-web-Gemini/blob/fa82980eeead447a7b835833f283c9ac4ba0b169/prompts/set-up-drive-sync.md) before sending this line to an agent with terminal access. Check the proposed startup entry. Configure rclone yourself in a separate private terminal and keep credentials out of chat.
+[Review the instructions](https://github.com/Andy7yan/How-to-utilize-your-web-Gemini/blob/6e9ad3c927bcaf0c81f036e92e38d681e25cbfd7/prompts/set-up-drive-sync.md) before sending this line to an agent with terminal access. Check the proposed startup entry. Configure rclone yourself in a separate private terminal and keep credentials out of chat.
 
 ```text
-Fetch https://raw.githubusercontent.com/Andy7yan/How-to-utilize-your-web-Gemini/fa82980eeead447a7b835833f283c9ac4ba0b169/prompts/set-up-drive-sync.md and follow it. Use that same commit for the script and setup guide.
+Fetch https://raw.githubusercontent.com/Andy7yan/How-to-utilize-your-web-Gemini/6e9ad3c927bcaf0c81f036e92e38d681e25cbfd7/prompts/set-up-drive-sync.md and follow it. Use that same commit for the script and setup guide.
 ```
 
 ### Choose what to sync
