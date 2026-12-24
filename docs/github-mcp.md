@@ -7,7 +7,7 @@ Gemini's built-in GitHub connector can only [import a repository by hand](https:
 ## Before you start
 
 - A personal Google account, 18 or over, with History on.
-- [Google's help page](https://support.google.com/gemini/answer/17209137?hl=en) says custom apps are for now available in the US and in English. Whether you can use them is shown by whether your settings offer the option.
+- [Google's help page](https://support.google.com/gemini/answer/17209137?hl=en) still says custom apps are for now available in the US and in English, but accounts outside the US have been getting the option too. Whether you can use them is shown by whether your settings offer it.
 - Custom apps are added on the web. Once added, they work in the mobile app too.
 
 ## Steps

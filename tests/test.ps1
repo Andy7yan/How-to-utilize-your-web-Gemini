@@ -124,8 +124,34 @@ try {
     Set-Content "$repo/no-upload.txt" 'temp'
     function Invoke-RcloneList { throw 'simulated interruption after preflight' }
     try { Check 'copy interruption stops push' (Throws { drive-push }) }
-    finally { Remove-Item Function:Invoke-RcloneList }
+    finally { . "$PSScriptRoot/../repo-drive.ps1" }
     Check 'failed transfer did not claim new files' ((Get-Content -Raw (Get-RepoDriveContext).Manifest) -ceq $before)
+    Remove-Item "$repo/no-upload.txt"
+
+    Set-Content "$repo/part-a.txt" 'a'; Set-Content "$repo/part-b.txt" 'b'
+    $project = $repo  # inside the commands, $repo names their own state
+    function Invoke-RcloneList { rclone copyto "$project/part-a.txt" 'gdrive:RepoDrive/my project/part-a.txt' 2>$null; throw 'cut halfway' }
+    try { Check 'a push cut halfway fails' (Throws { drive-push }) }
+    finally { . "$PSScriptRoot/../repo-drive.ps1" }
+    Check 'the cut push left one file on Drive' ((OnDrive 'part-a.txt') -and -not (OnDrive 'part-b.txt'))
+    drive-push | Out-Null
+    Check 'the next push finishes what a cut push left' ((OnDrive 'part-a.txt') -and (OnDrive 'part-b.txt'))
+
+    Set-Content "$there/cut-1.md" 'one'; Set-Content "$there/cut-2.md" 'two'
+    function Invoke-RcloneList { rclone copyto 'gdrive:RepoDrive/my project/cut-1.md' "$project/cut-1.md" 2>$null; throw 'cut halfway' }
+    try { Check 'a pull cut halfway fails' (Throws { drive-pull }) }
+    finally { . "$PSScriptRoot/../repo-drive.ps1" }
+    Remove-Item "$repo/cut-1.md"; drive-pull | Out-Null
+    Check 'a file from a cut pull, deleted here, stays deleted' ((-not (Test-Path "$repo/cut-1.md")) -and (Test-Path "$repo/cut-2.md"))
+
+    Set-Content "$repo/.env.example" 'KEY='
+    drive-push | Out-Null
+    Check 'an .env.example template is not blocked' (OnDrive '.env.example')
+    Set-Content "$repo/dev.key" 'dummy'
+    Check 'a key file is blocked' (Throws { drive-push })
+    git -C $repo config --add repo-drive.allow dev.key
+    drive-push | Out-Null
+    Check 'a reviewed path in repo-drive.allow goes up' (OnDrive 'dev.key')
     "$count checks passed"
 }
 finally { Set-Location $PSScriptRoot; Remove-Item -LiteralPath $work -Recurse -Force }

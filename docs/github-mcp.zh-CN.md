@@ -7,7 +7,7 @@ Gemini 自带的 GitHub 连接器只能[手动导入](https://support.google.com
 ## 开始之前
 
 - 用个人 Google 账号，年满 18 岁，打开 History。
-- [Google 的帮助页](https://support.google.com/gemini/answer/17209137?hl=en)写着目前只对美国用户开放，而且只支持英文。实际范围可能更宽，以你的设置里有没有这个入口为准。
+- [Google 的帮助页](https://support.google.com/gemini/answer/17209137?hl=en)仍写着目前只对美国用户开放、只支持英文，但美国以外的账号也陆续有了这个入口。以你的设置里有没有这个入口为准。
 - 只能在网页版添加，加好之后手机上也能用。
 
 ## 步骤

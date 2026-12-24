@@ -99,7 +99,8 @@ function Assert-RepoDrivePath($Root, [string]$Path) {
         $item = Get-Item -LiteralPath $cursor -Force -ErrorAction SilentlyContinue -ErrorVariable problem
         if ($problem -and $problem[0].CategoryInfo.Category -ne 'ObjectNotFound') { throw $problem[0] }
         if (!$item) { break }
-        if ($item.Attributes -band [IO.FileAttributes]::ReparsePoint) { throw "Linked path: $Path" }
+        # LinkTarget, not the ReparsePoint attribute or LinkType (hard links): OneDrive and Dropbox mark ordinary files as reparse points.
+        if ($item.LinkTarget) { throw "Linked path: $Path" }
     }
 }
 
@@ -126,7 +127,7 @@ function Send-RepoDrive {
         $local = Join-Path $repo.Root $path
         if (!(Test-Path -LiteralPath $local)) { continue }
         $item = Get-Item -LiteralPath $local -Force
-        if ($item.PSIsContainer -or $item.LinkType) { Write-Warning "Skipped directory or link: $path"; continue }
+        if ($item.PSIsContainer -or $item.LinkTarget) { Write-Warning "Skipped directory or link: $path"; continue }
         [void]$files.Add($path)
     }
     $extras = git -C $repo.Root config --get-all repo-drive.include
@@ -139,17 +140,21 @@ function Send-RepoDrive {
         $found = if ($item.PSIsContainer) { Get-ChildItem -LiteralPath $full -Recurse -File -Force } else { $item }
         foreach ($file in $found) {
             $path = [IO.Path]::GetRelativePath($repo.Root, $file.FullName).Replace('\', '/')
-            if ($path -match '(^|/)\.git(/|$)' -or $file.LinkType) { continue }
+            if ($path -match '(^|/)\.git(/|$)' -or $file.LinkTarget) { continue }
             [void]$files.Add($path)
         }
     }
     if (!$files.Count) { throw 'No files selected. Nothing changed.' }
+    # Exact paths you reviewed and want synced anyway: git config --add repo-drive.allow config/dev.key
+    $allowed = [Collections.Generic.HashSet[string]]::new([string[]]@(git -C $repo.Root config --get-all repo-drive.allow), [StringComparer]::Ordinal)
+    if ($LASTEXITCODE -notin 0, 1) { throw 'Cannot read repo-drive.allow.' }
     $sensitive = [Collections.Generic.List[string]]::new()
     $unique = [Collections.Generic.HashSet[string]]::new([StringComparer]::OrdinalIgnoreCase)
     foreach ($path in $files) {
         Assert-RepoDrivePath $repo.Root $path
         if (!$unique.Add($path)) { throw "Case collision: $path" }
-        if ($path -match '(^|/)(\.env(\..*)?|\.netrc|\.npmrc|\.pypirc|rclone\.conf|id_(rsa|dsa|ecdsa|ed25519)|credentials(\..*)?|client[_-]?secret.*|service[_-]?account.*\.json|secrets?(\..*)?|.*\.(pem|key|p12|pfx|ppk))$') {
+        if ($path -match '(^|/)(\.env(\..*)?|\.netrc|\.npmrc|\.pypirc|rclone\.conf|id_(rsa|dsa|ecdsa|ed25519)|credentials(\..*)?|client[_-]?secret.*|service[_-]?account.*\.json|secrets?(\..*)?|.*\.(pem|key|p12|pfx|ppk))$' -and
+            $path -notmatch '(^|/)\.env\.(example|sample|template|dist)$' -and !$allowed.Contains($path)) {
             $sensitive.Add($path)
             Write-Warning "Potential secret: $path"
         }
@@ -173,10 +178,13 @@ function Send-RepoDrive {
         Assert-RepoDrivePath $repo.Root $path
         $removed.Add($path)
     }
+    # Paths a push started to upload but did not finish. Their remote copies came from here, so they may be replaced.
+    $pendingFile = "$($repo.Manifest).pending"
+    $pending = Read-PathSet $pendingFile
     $newPaths = @($files | Where-Object { !$managed.Contains($_) })
     if ($existing -and $newPaths.Count) {
         $remote = Get-RepoDriveRemote $repo
-        $conflicts = @($newPaths | Where-Object { $remote.Contains($_) })
+        $conflicts = @($newPaths | Where-Object { $remote.Contains($_) -and !$pending.Contains($_) })
         if ($conflicts.Count) { throw "Unmanaged remote files would be replaced: $($conflicts -join ', '). Rename or move them first." }
     }
 
@@ -186,10 +194,12 @@ function Send-RepoDrive {
         $removed | Sort-Object | ForEach-Object { "delete  $_" }
         return
     }
+    Write-PathSet $pendingFile (@($newPaths) + @($pending))
     Invoke-Checked rclone @('mkdir', $repo.Destination)
     Invoke-RcloneList @('copy', $repo.Root, $repo.Destination, '--fast-list', '--stats', '10s', '--stats-one-line', '--stats-log-level', 'NOTICE') $files
     if ($removed.Count) { Invoke-RcloneList @('delete', $repo.Destination) $removed }
     Save-RepoDriveState $repo $files
+    [IO.File]::Delete($pendingFile)
     Write-Host 'Push finished.'
 }
 
@@ -210,12 +220,18 @@ function Receive-RepoDrive {
     Write-Host "$($repo.Destination) -> $($repo.Root): $($new.Count) new files"
     $new | Sort-Object | ForEach-Object { "new     $_" }
     if ($DryRun -or !$new.Count) { return }
-    Invoke-RcloneList @('copy', $repo.Destination, $repo.Root, '--ignore-existing', '--drive-export-formats', 'md,csv,txt') $new
-    foreach ($path in $new) {
-        if (!(Test-Path -LiteralPath (Join-Path $repo.Root $path) -PathType Leaf)) { throw "Missing download: $path" }
-        [void]$managed.Add($path)
+    $missing = @()
+    try {
+        Invoke-RcloneList @('copy', $repo.Destination, $repo.Root, '--ignore-existing', '--drive-export-formats', 'md,csv,txt') $new
     }
-    Save-RepoDriveState $repo $managed
+    finally {
+        # Record every file that arrived, even after a failure, so deleting it later keeps it deleted.
+        foreach ($path in $new) {
+            if (Test-Path -LiteralPath (Join-Path $repo.Root $path) -PathType Leaf) { [void]$managed.Add($path) } else { $missing += $path }
+        }
+        Save-RepoDriveState $repo $managed
+    }
+    if ($missing.Count) { throw "Missing download: $($missing -join ', ')" }
     Write-Host 'Pull finished. Review the new files before using them.'
 }
 

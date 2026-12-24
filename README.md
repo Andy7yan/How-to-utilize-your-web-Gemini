@@ -4,7 +4,7 @@
 
 Ask Gemini about the commit you just pushed, compare code across repositories or review a pull request without uploading the project again.
 
-**Check your account first.** Open Gemini → Settings → Connected Apps and look for Custom apps. [Google lists](https://support.google.com/gemini/answer/17209137?hl=en) US availability, English, age 18+, a personal account and History on. Skip MCP if the option is missing.
+**Check your account first.** Open Gemini → Settings → Connected Apps and look for Custom apps. If it is there, the GitHub part works for you. [Google's help page](https://support.google.com/gemini/answer/17209137?hl=en) still says US only, but the option has been reaching accounts outside the US; it also needs a personal account, age 18+ and History on. Skip MCP if the option is missing.
 
 - **GitHub MCP** queries authorized repositories through GitHub’s hosted server. No local installation or Gemini API key required. Organization policies can restrict access. Start with `/readonly` and check the actual OAuth permissions separately on GitHub’s consent screen.
 - **Optional Google Drive sync** uses this project’s PowerShell script to share uncommitted work and selected results from a local Git project. File support and direct writes to a specific folder depend on your Gemini account and tools.
@@ -98,21 +98,26 @@ git config repo-drive.destination "gdrive:Elsewhere/my-project"
 - GitHub origins default to `gdrive:RepoDrive/<owner>/<repo>`. Without an origin the local folder name is used. Override with `-Destination`. Use one private destination per working copy. Avoid concurrent runs and edits during transfers.
 - **Upgrading?** The new v2 state deliberately leaves old folders unmanaged. Save any remote-only work separately and choose a fresh destination. First push stops on a nonempty folder. `-Force` permits a nonempty folder but cannot override an unmanaged file collision. Push successfully once before pulling.
 - Push updates managed files. Files still on disk that leave the selection stay on Drive and are released after a successful sync. If you include them again, review and move any conflicting remote copies first.
-- A managed file missing locally is deleted remotely on the next push. Switching branches can cause deletions too. An empty selection aborts. Failed transfers retain the previous state. Partial uploads may need manual conflict resolution.
+- A managed file missing locally is deleted remotely on the next push. Switching branches can cause deletions too. An empty selection aborts. Failed transfers retain the previous state. A push that stops halfway is finished by the next push.
 - Pull adds new files and immediately records successful downloads so deleting one locally prevents another pull from restoring it. Anyone with write access can add files. Preview before pulling and use only a trusted folder.
 
-## Pitfalls
+## Pitfall
 
-- **Pick the tool in every message.** Type `@` and choose GitHub MCP Server or Google Drive. Gemini often claims it has no access when you do not.
-- **Publish your Google Cloud app.** While it is in Testing, the Drive sign-in expires every week.
-- **Keep single files small.** In our use, Gemini could not fetch a file above about 10 MB from Drive. Split large results before you sync them.
-- **Ask for `.md`, not a Google Doc.** Exporting a Doc and pushing it again can leave duplicate names. Resolve duplicates before syncing.
+**Publish your Google Cloud app, or Drive stops working every week.** rclone signs in to Drive through an OAuth app that you create in Google Cloud ([guide](docs/google-drive-api.md)). Google starts every new app in Testing status, and in Testing each sign-in expires after seven days, so drive-push fails until you run `rclone config reconnect gdrive:`. In Google Cloud Console, open OAuth consent screen → Audience and click Publish app once. Sign-in then shows an unverified-app warning; for an app only you use, that is expected.
+
+## Limitations
+
+These are not solved by this project. Plan around them.
+
+- **Gemini uses a tool only when you select it.** Type `@` and choose GitHub MCP Server or Google Drive in every message, or Gemini often says it has no access.
+- **Large single files.** In our use, Gemini could not read a file above about 10 MB from Drive. Split large results before you sync them.
+- **Google Docs come back as copies.** A Doc that Gemini saves arrives as `name.md`; pushing that back leaves both the Doc and the `.md` on Drive. Ask Gemini for a `.md` file instead.
 - **The first push is slow.** In our tests, Drive accepted about two files per second through rclone. Later pushes send only what changed.
-- Keep links and nested repositories out of the selection. Linked paths may be skipped or stop the sync.
+- **Links and nested repositories are not synced.** Linked paths are skipped or stop the sync.
 
 ## Safety
 
-- **Inspect the full selection.** Tracked files remain selected even after adding them to .gitignore. Explicit includes recurse into ignored content. The filename guard blocks common .env, key and credential names. It does not inspect contents or catch every secret. Prefer excluding sensitive files. Use `-AllowSensitive` manually only after reviewing every match, as it covers them all for that run.
+- **Inspect the full selection.** Tracked files remain selected even after adding them to .gitignore. Explicit includes recurse into ignored content. The filename guard blocks common .env, key and credential names. It does not inspect contents or catch every secret. Prefer excluding sensitive files. `.env.example` style templates pass. To sync one reviewed file, add its exact path with `git config --add repo-drive.allow config/dev.key`. `-AllowSensitive` lets every match through for one run; use it only after reviewing them all.
 - Everything you sync goes to Google, and [human reviewers may read some Gemini chats](https://support.google.com/gemini/answer/13594961). Do not sync confidential projects.
 - Treat pulled files as untrusted. Read them before you run or commit them.
 - `rclone.conf` holds a sign-in that can read and write your whole Drive. Keep it out of every repository.
