@@ -1,0 +1,18 @@
+name: test
+on: [push, pull_request]
+permissions:
+  contents: read
+jobs:
+  test:
+    strategy:
+      matrix:
+        os: [windows-latest, ubuntu-latest]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install rclone
+        shell: pwsh
+        run: if ($IsWindows) { choco install rclone -y --no-progress } else { sudo apt-get update -qq; sudo apt-get install -y -qq rclone }
+      - name: Test
+        shell: pwsh
+        run: ./tests/test.ps1
