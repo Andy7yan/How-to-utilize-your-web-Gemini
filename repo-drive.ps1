@@ -1,11 +1,11 @@
-#Requires -Version 7.0
+#Requires -Version 7.4
 # Mirror the current Git project to its own Google Drive folder, and bring back files created there.
 #
 # Load it from your PowerShell profile. The two command names are yours to choose:
 #   . /path/to/repo-drive.ps1                                   # drive-push and drive-pull
 #   . /path/to/repo-drive.ps1 -PushName gpush -PullName gpull   # names of your own
 #
-#   <push> [-DryRun] [-Force] [-Destination remote:folder]
+#   <push> [-DryRun] [-Force] [-AllowSensitive] [-Destination remote:folder]
 #   <pull> [-DryRun] [-Destination remote:folder]
 param(
     [string]$PushName = 'drive-push',
@@ -30,14 +30,20 @@ function Get-RepoDriveContext {
     $root = git rev-parse --show-toplevel 2>$null
     if ($LASTEXITCODE -ne 0) { throw 'Not inside a Git project.' }
 
-    # Order: -Destination, then this repository's saved setting, then RepoDrive/<repository name>.
+    # Order: -Destination, then this repository's saved setting, then RepoDrive/<owner>/<repository>.
     if (-not $Destination) { $Destination = git -C $root config --get repo-drive.destination }
     if (-not $Destination) {
         $origin = git -C $root config --get remote.origin.url
-        $name = if ($origin) { ($origin.TrimEnd('/') -split '[/:\\]')[-1] -replace '\.git$', '' } else { Split-Path $root -Leaf }
+        $name = Split-Path $root -Leaf
+        if ($origin -match '(?:/|:)([a-zA-Z0-9_.-]+)/([a-zA-Z0-9_.-]+)/?$') {
+            $name = $Matches[1] + '/' + ($Matches[2] -replace '\.git$', '')
+        }
         $Destination = "gdrive:RepoDrive/$name"
     }
-    if ($Destination -notmatch '^[^:]+:.*[^/:\s]') { throw "The destination must be a folder such as gdrive:RepoDrive/my-project, not '$Destination'." }
+    if ($Destination -notmatch '^[\w.-]+:[^/\s]' -or $Destination.Contains('\') -or
+        ($Destination.Split(':', 2)[1] -split '/' -match '^(\s*|\.{1,2}\s*)$')) {
+        throw "Use a dedicated folder such as gdrive:RepoDrive/owner/my-project, not '$Destination'."
+    }
 
     # One manifest per destination, inside .git so that it is never committed or uploaded.
     $id = [Convert]::ToHexString([Security.Cryptography.SHA256]::HashData([Text.Encoding]::UTF8.GetBytes($Destination))).Substring(0, 12)
@@ -45,7 +51,7 @@ function Get-RepoDriveContext {
     [pscustomobject]@{
         Root        = $root
         Destination = $Destination
-        Manifest    = Join-Path $gitDir "repo-drive/$id.txt"
+        Manifest    = Join-Path $gitDir "repo-drive/v2-$id.txt"
     }
 }
 
@@ -71,31 +77,60 @@ function Invoke-RcloneList {
     finally { Remove-Item -LiteralPath $list }
 }
 
+function Save-RepoDriveState($Repo, $Paths) {
+    # Only completed transfers become managed. Keep the last good state on interruption.
+    $temp = "$($Repo.Manifest).$([guid]::NewGuid()).tmp"
+    try {
+        Write-PathSet $temp $Paths
+        [IO.File]::Move($temp, $Repo.Manifest, $true)
+    } finally { [IO.File]::Delete($temp) }
+}
+
+function Assert-RepoDrivePath($Root, [string]$Path) {
+    if (!$Path -or $Path -match '[\r\n\\]|(^|/)(\.{1,2}|\.git|)(/|$)' -or
+        ($IsWindows -and $Path -match ':|[. ](/|$)')) { throw "Unsafe project path: $Path" }
+    $cursor = $Root
+    foreach ($part in $Path.Split('/')) {
+        $cursor = Join-Path $cursor $part
+        $item = Get-Item -LiteralPath $cursor -Force -ErrorAction SilentlyContinue -ErrorVariable problem
+        if ($problem -and $problem[0].CategoryInfo.Category -ne 'ObjectNotFound') { throw $problem[0] }
+        if (!$item) { break }
+        if ($item.Attributes -band [IO.FileAttributes]::ReparsePoint) { throw "Linked path: $Path" }
+    }
+}
+
+function Get-RepoDriveRemote($Repo) {
+    # JSON keeps each name intact. Refuse ambiguous remote names before copying.
+    $json = Invoke-Checked rclone @('lsjson', $Repo.Destination, '--recursive', '--files-only', '--fast-list', '--drive-export-formats', 'md,csv,txt')
+    $names = [Collections.Generic.HashSet[string]]::new([StringComparer]::OrdinalIgnoreCase)
+    foreach ($entry in (($json -join "`n") | ConvertFrom-Json)) {
+        if ($entry.Path -match '(^|/)\.git(/|$)') { continue }
+        if (!$names.Add($entry.Path)) { throw "Duplicate remote path: $($entry.Path)" }
+    }
+    , $names
+}
+
 function Send-RepoDrive {
     [CmdletBinding()]
-    param([switch]$DryRun, [switch]$Force, [string]$Destination)
+    param([switch]$DryRun, [switch]$Force, [switch]$AllowSensitive, [string]$Destination)
     $ErrorActionPreference = 'Stop'
     $repo = Get-RepoDriveContext $Destination
 
-    # Git decides the scope: tracked files plus untracked files that .gitignore does not exclude.
     $listed = (Invoke-Checked git @('-C', $repo.Root, 'ls-files', '-z', '--cached', '--others', '--exclude-standard')) -join "`n"
     $files = [Collections.Generic.HashSet[string]]::new([StringComparer]::Ordinal)
     foreach ($path in $listed.Split([char]0, [StringSplitOptions]::RemoveEmptyEntries)) {
-        if ($path -match '[\r\n]') { throw "A file name contains a line break: $path" }
-        $item = Get-Item -LiteralPath (Join-Path $repo.Root $path) -Force -ErrorAction Ignore
-        if (-not $item) { continue }  # deleted locally, not committed yet
-        if ($item.PSIsContainer) { Write-Warning "Skipped nested repository or submodule: $path"; continue }
-        if ($item.LinkType -eq 'SymbolicLink') { Write-Warning "Skipped symbolic link: $path"; continue }
+        $local = Join-Path $repo.Root $path
+        if (!(Test-Path -LiteralPath $local)) { continue }
+        $item = Get-Item -LiteralPath $local -Force
+        if ($item.PSIsContainer -or $item.LinkType) { Write-Warning "Skipped directory or link: $path"; continue }
         [void]$files.Add($path)
     }
-
-    # Paths that .gitignore excludes but the AI should still read, such as data or results. Set per repository:
-    #   git config --add repo-drive.include results
-    foreach ($extra in @(git -C $repo.Root config --get-all repo-drive.include 2>$null)) {
+    $extras = git -C $repo.Root config --get-all repo-drive.include
+    if ($LASTEXITCODE -notin 0, 1) { throw 'Cannot read repo-drive.include.' }
+    foreach ($extra in $extras) {
         $full = [IO.Path]::GetFullPath((Join-Path $repo.Root $extra))
-        $relative = [IO.Path]::GetRelativePath($repo.Root, $full)
-        if ($relative -eq '.' -or $relative -match '^\.\.') { throw "repo-drive.include must name a path inside the project, not '$extra'." }
-        if (-not (Test-Path -LiteralPath $full)) { throw "repo-drive.include names '$extra', which does not exist. Remove it with: git config --unset repo-drive.include '$extra'" }
+        $relative = [IO.Path]::GetRelativePath($repo.Root, $full).Replace('\', '/')
+        Assert-RepoDrivePath $repo.Root $relative
         $item = Get-Item -LiteralPath $full -Force
         $found = if ($item.PSIsContainer) { Get-ChildItem -LiteralPath $full -Recurse -File -Force } else { $item }
         foreach ($file in $found) {
@@ -104,20 +139,42 @@ function Send-RepoDrive {
             [void]$files.Add($path)
         }
     }
-    if (-not $files.Count) { throw 'Git lists no files here. Nothing was changed on Drive.' }
-
-    $firstPush = -not (Test-Path -LiteralPath $repo.Manifest)
-    if ($firstPush -and -not $Force) {
-        $existing = rclone lsf $repo.Destination --max-depth 1 2>$null
-        # Exit code 3 means that the folder does not exist yet, which is normal on a first push.
-        if ($LASTEXITCODE -notin 0, 3) { throw "Cannot read $($repo.Destination). Run 'rclone lsd $($repo.Destination.Split(':')[0]):' to see why." }
-        if ($existing) { throw "$($repo.Destination) already has files, and this clone has never pushed to it. Check that it is the right folder, then use -Force." }
+    if (!$files.Count) { throw 'No files selected. Nothing changed.' }
+    $sensitive = @()
+    $unique = [Collections.Generic.HashSet[string]]::new([StringComparer]::OrdinalIgnoreCase)
+    foreach ($path in $files) {
+        Assert-RepoDrivePath $repo.Root $path
+        if (!$unique.Add($path)) { throw "Case collision: $path" }
+        if ($path -match '(^|/)(\.env(\..*)?|\.netrc|\.npmrc|\.pypirc|rclone\.conf|id_(rsa|dsa|ecdsa|ed25519)|credentials(\..*)?|client[_-]?secret.*|service[_-]?account.*\.json|secrets?(\..*)?|.*\.(pem|key|p12|pfx|ppk))$') {
+            $sensitive += $path
+            Write-Warning "Potential secret: $path"
+        }
+    }
+    if ($sensitive.Count -and !$DryRun -and !$AllowSensitive) {
+        throw 'Potential secrets blocked. Remove them from the selection or review before using -AllowSensitive.'
     }
 
-    # Only files that an earlier push uploaded can be deleted, so files created on Drive are safe until they are
-    # pulled and pushed. From then on they are project files, and deleting one here deletes it there.
-    $uploaded = Read-PathSet $repo.Manifest
-    $removed = @($uploaded | Where-Object { -not $files.Contains($_) })
+    $first = !(Test-Path -LiteralPath $repo.Manifest)
+    $existing = rclone lsf $repo.Destination --max-depth 1 2>$null
+    $status = $LASTEXITCODE
+    if ($status -notin 0, 3) { throw "Cannot read $($repo.Destination)." }
+    if ($first -and $existing -and !$Force) { throw 'First push to a nonempty folder. Check the destination before using -Force.' }
+    $managed = Read-PathSet $repo.Manifest
+    $removed = @()
+    foreach ($path in $managed) {
+        if ($files.Contains($path)) { continue }
+        if ($unique.Contains($path)) { throw "Case-only rename: $path. Resolve it before syncing." }
+        $local = Join-Path $repo.Root $path
+        if (Test-Path -LiteralPath $local) { continue } # Out of scope: leave the remote copy and forget ownership.
+        Assert-RepoDrivePath $repo.Root $path
+        $removed += $path
+    }
+    $newPaths = @($files | Where-Object { !$managed.Contains($_) })
+    if ($existing -and $newPaths.Count) {
+        $remote = Get-RepoDriveRemote $repo
+        $conflicts = @($newPaths | Where-Object { $remote.Contains($_) })
+        if ($conflicts.Count) { throw "Unmanaged remote files would be replaced: $($conflicts -join ', '). Rename or move them first." }
+    }
 
     Write-Host "$($repo.Root) -> $($repo.Destination): $($files.Count) files, $($removed.Count) to delete on Drive"
     if ($DryRun) {
@@ -125,13 +182,10 @@ function Send-RepoDrive {
         $removed | Sort-Object | ForEach-Object { "delete  $_" }
         return
     }
-
-    # Record both sets first: if the upload stops halfway, the next push still knows every file it owns.
-    Write-PathSet $repo.Manifest (@($files) + $removed)
-    Invoke-Checked rclone @('mkdir', $repo.Destination)  # without it, rclone logs errors on a first push
+    Invoke-Checked rclone @('mkdir', $repo.Destination)
     Invoke-RcloneList @('copy', $repo.Root, $repo.Destination, '--fast-list', '--stats', '10s', '--stats-one-line', '--stats-log-level', 'NOTICE') $files
     if ($removed.Count) { Invoke-RcloneList @('delete', $repo.Destination) $removed }
-    Write-PathSet $repo.Manifest $files
+    Save-RepoDriveState $repo $files
     Write-Host 'Push finished.'
 }
 
@@ -140,22 +194,25 @@ function Receive-RepoDrive {
     param([switch]$DryRun, [string]$Destination)
     $ErrorActionPreference = 'Stop'
     $repo = Get-RepoDriveContext $Destination
-    $docs = @('--drive-export-formats', 'md,csv,txt')  # Google Docs arrive as Markdown
-
-    $remote = Invoke-Checked rclone (@('lsf', $repo.Destination, '--recursive', '--files-only', '--fast-list') + $docs)
-    $uploaded = Read-PathSet $repo.Manifest
-    $new = @($remote | Where-Object {
-            $_ -and
-            -not $uploaded.Contains($_) -and                # uploaded from here; if missing locally, it was deleted on purpose
-            $_ -notmatch '(^|/)\.git(/|$)' -and             # never let Drive write into .git
-            -not (Test-Path -LiteralPath (Join-Path $repo.Root $_))
-        })
-
+    if (!(Test-Path -LiteralPath $repo.Manifest)) { throw 'Push once to this destination before pulling.' }
+    $remote = Get-RepoDriveRemote $repo
+    $managed = Read-PathSet $repo.Manifest
+    $new = @()
+    foreach ($path in $remote) {
+        if ($managed.Contains($path)) { continue }
+        Assert-RepoDrivePath $repo.Root $path
+        if (!(Test-Path -LiteralPath (Join-Path $repo.Root $path))) { $new += $path }
+    }
     Write-Host "$($repo.Destination) -> $($repo.Root): $($new.Count) new files"
     $new | Sort-Object | ForEach-Object { "new     $_" }
-    if ($DryRun -or -not $new.Count) { return }
-    Invoke-RcloneList (@('copy', $repo.Destination, $repo.Root, '--ignore-existing') + $docs) $new
-    Write-Host 'Pull finished. Read the new files before you run or commit them.'
+    if ($DryRun -or !$new.Count) { return }
+    Invoke-RcloneList @('copy', $repo.Destination, $repo.Root, '--ignore-existing', '--drive-export-formats', 'md,csv,txt') $new
+    foreach ($path in $new) {
+        if (!(Test-Path -LiteralPath (Join-Path $repo.Root $path) -PathType Leaf)) { throw "Missing download: $path" }
+        [void]$managed.Add($path)
+    }
+    Save-RepoDriveState $repo $managed
+    Write-Host 'Pull finished. Review the new files before using them.'
 }
 
 function Register-RepoDriveCommand([string]$Name, [string]$Target) {
@@ -163,7 +220,7 @@ function Register-RepoDriveCommand([string]$Name, [string]$Target) {
     if ($Name -notmatch '^[A-Za-z_][\w.-]*$') { throw "'$Name' cannot be a command name." }
     $existing = Get-Command $Name -ErrorAction Ignore
     if ($existing -and -not ($existing.CommandType -eq 'Alias' -and $existing.Definition -eq $Target)) {
-        Write-Warning "'$Name' already exists as $($existing.CommandType) $($existing.Source). It now runs $Target; load the script with another name to keep the old one."
+        throw "Command already exists: $Name. Choose another name."
     }
     Set-Alias -Name $Name -Value $Target -Scope Global
 }

@@ -48,6 +48,17 @@ try {
     Check 'a locally deleted file does not return' (-not (Test-Path "$repo/kept.log"))
     Check 'Drive cannot write into .git' (-not (Test-Path "$repo/.git/hooks/pre-commit"))
 
+    Set-Content "$there/reviews/temporary.md" 'temporary'
+    drive-pull | Out-Null
+    Remove-Item "$repo/reviews/temporary.md"
+    drive-pull | Out-Null
+    Check 'a pulled file deleted before push stays deleted' (-not (Test-Path "$repo/reviews/temporary.md"))
+
+    Set-Content "$there/conflict.md" 'remote'
+    Set-Content "$repo/conflict.md" 'local'
+    Check 'unmanaged collision stops even with Force' (Throws { drive-push -Force })
+    Check 'remote conflict remains intact' ((Get-Content "$there/conflict.md") -eq 'remote')
+    Remove-Item "$repo/conflict.md"
     Set-Content "$there/new-on-drive.md" 'not pulled yet'; Set-Content "$repo/README.md" 'version two'
     drive-push | Out-Null
     Check 'an edited file is updated' ((Get-Content "$there/README.md") -eq 'version two')
@@ -60,6 +71,22 @@ try {
     git -C $repo config --add repo-drive.include build
     drive-push | Out-Null
     Check 'an ignored folder named in repo-drive.include is uploaded' ((OnDrive 'build/out.bin') -and -not (OnDrive 'debug.log'))
+    Set-Content "$repo/build/nested.key" 'dummy'
+    Check 'include cannot silently add a key' (Throws { drive-push -Force })
+    Remove-Item "$repo/build/nested.key"
+    git -C $repo config --unset repo-drive.include build
+    drive-push | Out-Null
+    Check 'removing include keeps remote files' (OnDrive 'build/out.bin')
+    Set-Content "$repo/.env" 'dummy'
+    Add-Content "$repo/.gitignore" '.env'
+    git -C $repo add -f .env
+    Check 'tracked ignored .env is blocked' (Throws { drive-push })
+    Check 'blocked .env did not transfer' (-not (OnDrive '.env'))
+    drive-push -AllowSensitive | Out-Null
+    Check 'explicit override works' (OnDrive '.env')
+    git -C $repo rm --cached -f .env | Out-Null
+    drive-push | Out-Null
+    Check 'a newly ignored file stays on Drive' (OnDrive '.env')
     git -C $repo config --add repo-drive.include missing
     Check 'an include that does not exist stops the push' (Throws { drive-push })
     git -C $repo config --unset repo-drive.include missing
@@ -74,6 +101,10 @@ try {
     git clone -q $repo "$work/clone" 2>$null; Set-Location "$work/clone"; Set-Content a.txt a
     Check 'another clone cannot push into a used folder' (Throws { drive-push -Destination 'gdrive:RepoDrive/my project' })
     Check 'a whole Drive is refused as destination' (Throws { drive-push -Destination 'gdrive:' })
+    Check 'dot root is refused' (Throws { drive-push -Destination 'gdrive:.' })
+    Check 'uninitialized pull is refused' (Throws { drive-pull -Destination 'gdrive:RepoDrive/my project' })
+    git remote set-url origin https://github.com/sample-owner/sample-repo.git
+    Check 'default folder includes owner' ((Get-RepoDriveContext).Destination -eq 'gdrive:RepoDrive/sample-owner/sample-repo')
     git config repo-drive.destination 'gdrive:elsewhere/clone'; drive-push | Out-Null
     Check 'the saved destination is used' (Test-Path "$drive/elsewhere/clone/a.txt")
 
@@ -82,6 +113,12 @@ try {
     Check 'a failed upload is reported' (Throws { drive-push })
     $env:RCLONE_CONFIG_GDRIVE_REMOTE = $drive; drive-push | Out-Null
     Check 'the push after a failure still deletes what is gone' (-not (OnDrive 'README.md'))
+    $before = Get-Content -Raw (Get-RepoDriveContext).Manifest
+    Set-Content "$repo/no-upload.txt" 'temp'
+    function Invoke-RcloneList { throw 'simulated interruption after preflight' }
+    try { Check 'copy interruption stops push' (Throws { drive-push }) }
+    finally { Remove-Item Function:Invoke-RcloneList }
+    Check 'failed transfer did not claim new files' ((Get-Content -Raw (Get-RepoDriveContext).Manifest) -ceq $before)
     "$count checks passed"
 }
 finally { Set-Location $PSScriptRoot; Remove-Item -LiteralPath $work -Recurse -Force }
